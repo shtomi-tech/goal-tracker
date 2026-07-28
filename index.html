@@ -19,7 +19,24 @@
 
   <div class="list-toolbar">
     <p class="list-count" id="student-count">0人の生徒</p>
+    <button type="button" class="btn btn-outline" id="btn-export">データを書き出す</button>
     <button type="button" class="btn btn-primary" id="btn-add-student">＋ 生徒を追加</button>
+  </div>
+
+  <div class="list-controls" aria-label="生徒一覧の絞り込み">
+    <label class="list-control">
+      <span class="list-control-label">検索</span>
+      <input type="search" id="student-search" class="list-search" placeholder="氏名・第一志望・学年" autocomplete="off">
+    </label>
+    <label class="list-control">
+      <span class="list-control-label">表示対象</span>
+      <select id="student-filter" class="list-filter">
+        <option value="all">すべて表示</option>
+        <option value="incomplete">未完了のみ</option>
+        <option value="needs-action">次の一手 未設定</option>
+      </select>
+    </label>
+    <p class="list-result" id="student-result-count" aria-live="polite">表示 0人</p>
   </div>
 
   <div id="student-grid" class="student-grid"></div>
@@ -33,6 +50,11 @@
   <div class="detail-toolbar">
     <button type="button" class="btn btn-outline" id="btn-back">← 一覧に戻る</button>
     <button type="button" class="btn btn-danger-text" id="btn-delete-student">この生徒を削除</button>
+  </div>
+
+  <div class="detail-status" aria-live="polite">
+    <p class="detail-progress-status" id="detail-progress-status"></p>
+    <p class="detail-save-status" id="detail-save-status">自動保存</p>
   </div>
 
   <section class="name-panel">
@@ -112,6 +134,8 @@
   </section>
 </main>
 
+<!-- 初期生徒データ（個人情報）はリポジトリ外のローカルファイル。無ければ空リストで起動する。 -->
+<script src="static/seed-students.local.js"></script>
 <script src="static/app.js"></script>
 </body>
 </html>

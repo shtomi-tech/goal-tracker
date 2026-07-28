@@ -17,6 +17,18 @@
     { id: "eiken-pre1", group: "英検", label: "英検準1級", title: "英検準1級 合格" }
   ];
 
+  // 初期生徒データは個人情報のためリポジトリに含めない。
+  // static/seed-students.local.js（.gitignore 対象）が window.GOAL_TRACKER_SEED_STUDENTS を
+  // 定義していれば、localStorage が空の初回のみ取り込む。無ければ空リストで始まる。
+  var GRADE_ORDER = ["中2", "高1", "高2", "高3", "未設定"];
+  var GRADE_LABELS = {
+    "中2": "中学2年生",
+    "高1": "高校1年生",
+    "高2": "高校2年生",
+    "高3": "高校3年生",
+    "未設定": "学年未設定"
+  };
+
   var TEMPLATE_GROUPS = MILESTONE_TEMPLATES.reduce(function (groups, tpl) {
     if (groups.indexOf(tpl.group) === -1) groups.push(tpl.group);
     return groups;
@@ -28,14 +40,20 @@
     dashboardSummary: document.getElementById("dashboard-summary"),
     studentGrid: document.getElementById("student-grid"),
     studentCount: document.getElementById("student-count"),
+    studentSearch: document.getElementById("student-search"),
+    studentFilter: document.getElementById("student-filter"),
+    studentResultCount: document.getElementById("student-result-count"),
     emptyState: document.getElementById("empty-state"),
     btnAddStudent: document.getElementById("btn-add-student"),
+    btnExport: document.getElementById("btn-export"),
     btnBack: document.getElementById("btn-back"),
     btnDeleteStudent: document.getElementById("btn-delete-student"),
     inputName: document.getElementById("input-name"),
     inputUniversity: document.getElementById("input-university"),
     inputHensachi: document.getElementById("input-hensachi"),
     inputTargetHensachi: document.getElementById("input-target-hensachi"),
+    detailProgressStatus: document.getElementById("detail-progress-status"),
+    detailSaveStatus: document.getElementById("detail-save-status"),
     mapCaption: document.getElementById("map-caption"),
     stepSections: [
       document.getElementById("step-section-1"),
@@ -63,15 +81,23 @@
 
   var state = {
     students: loadStudents(),
-    currentId: null
+    currentId: null,
+    listQuery: "",
+    listFilter: "all"
   };
 
   var lastCompletedMilestoneId = null;
 
   function loadStudents() {
+    var raw = null;
     try {
-      var raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return [];
+      raw = localStorage.getItem(STORAGE_KEY);
+    } catch (e) {
+      return [];
+    }
+    // キーが存在する時点で初期化済み。削除した生徒をシードで復活させない。
+    if (raw == null) return seedStudents();
+    try {
       var parsed = JSON.parse(raw);
       return Array.isArray(parsed) ? parsed : [];
     } catch (e) {
@@ -79,8 +105,53 @@
     }
   }
 
+  function seedStudents() {
+    var seed = Array.isArray(window.GOAL_TRACKER_SEED_STUDENTS)
+      ? window.GOAL_TRACKER_SEED_STUDENTS
+      : [];
+    var students = seed.map(cloneStudent);
+    try {
+      // 空でも書き込み、次回以降はシードを再投入しない。
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(students));
+    } catch (e) {
+      // 表示は続け、保存失敗で初期表示を止めない。
+    }
+    return students;
+  }
+
+  function cloneStudent(student) {
+    return {
+      id: student.id || generateId(),
+      name: student.name || "",
+      grade: student.grade || "",
+      university: student.university || "",
+      hensachi: "",
+      targetHensachi: "",
+      milestones: []
+    };
+  }
+
   function saveStudents() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state.students));
+    if (els.detailSaveStatus) els.detailSaveStatus.textContent = "保存済み";
+  }
+
+  function exportStudents() {
+    var payload = JSON.stringify({
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      source: "goal-tracker",
+      students: state.students
+    }, null, 2);
+    var blob = new Blob([payload], { type: "application/json" });
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement("a");
+    link.href = url;
+    link.download = "goal-tracker-export-" + new Date().toISOString().slice(0, 10) + ".json";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   }
 
   function generateId() {
@@ -121,18 +192,91 @@
     });
   }
 
+  function getMissingSteps(student) {
+    var steps = computeStepDone(student);
+    var missing = [];
+    if (!steps[0]) missing.push("第一志望");
+    if (!steps[1]) missing.push("偏差値");
+    if (!steps[2]) missing.push("目標");
+    return missing;
+  }
+
+  function getStudentStatus(student) {
+    var missing = getMissingSteps(student);
+    if (missing.length > 0) return "未完了: " + missing.join("・");
+    return hasAnyNextAction(student) ? "地図完成" : "次の一手 未設定";
+  }
+
+  function normalizeSearch(value) {
+    return (value || "").trim().toLowerCase();
+  }
+
+  function getVisibleStudents() {
+    var query = normalizeSearch(state.listQuery);
+    return state.students.filter(function (student) {
+      var searchable = [
+        student.name,
+        student.university,
+        student.grade,
+        GRADE_LABELS[student.grade] || ""
+      ].join(" ").toLowerCase();
+      if (query && searchable.indexOf(query) === -1) return false;
+
+      if (state.listFilter === "incomplete") {
+        return !computeStepDone(student).every(Boolean);
+      }
+      if (state.listFilter === "needs-action") {
+        return student.milestones.length > 0 && !hasAnyNextAction(student);
+      }
+      return true;
+    });
+  }
+
   // ---- List view ----
 
   function renderList() {
     els.studentGrid.innerHTML = "";
     els.studentCount.textContent = state.students.length + "人の生徒";
-    els.emptyState.hidden = state.students.length !== 0;
+    var visibleStudents = getVisibleStudents();
+    els.studentResultCount.textContent = "表示 " + visibleStudents.length + "人";
+    els.emptyState.hidden = visibleStudents.length !== 0;
+    els.emptyState.textContent = state.students.length === 0
+      ? "まだ生徒が登録されていません。「＋ 生徒を追加」から始めてください。"
+      : "条件に一致する生徒はいません。検索語や表示対象を変えてください。";
 
-    state.students.forEach(function (student) {
-      els.studentGrid.appendChild(buildStudentCard(student));
+    var groupedStudents = {};
+    visibleStudents.forEach(function (student) {
+      var grade = GRADE_LABELS[student.grade] ? student.grade : "未設定";
+      if (!groupedStudents[grade]) groupedStudents[grade] = [];
+      groupedStudents[grade].push(student);
+    });
+
+    GRADE_ORDER.forEach(function (grade) {
+      var students = groupedStudents[grade];
+      if (!students || students.length === 0) return;
+      els.studentGrid.appendChild(buildGradeGroup(grade, students));
     });
 
     renderDashboardSummary();
+  }
+
+  function buildGradeGroup(grade, students) {
+    var section = document.createElement("section");
+    section.className = "grade-group";
+
+    var heading = document.createElement("h2");
+    heading.className = "grade-heading";
+    heading.textContent = GRADE_LABELS[grade] + "（" + students.length + "人）";
+    section.appendChild(heading);
+
+    var grid = document.createElement("div");
+    grid.className = "student-grid";
+    students.forEach(function (student) {
+      grid.appendChild(buildStudentCard(student));
+    });
+    section.appendChild(grid);
+
+    return section;
   }
 
   function renderDashboardSummary() {
@@ -180,6 +324,8 @@
 
   function buildStudentCard(student) {
     var nextAction = getLatestNextAction(student);
+    var missingSteps = getMissingSteps(student);
+    var status = getStudentStatus(student);
 
     var card = document.createElement("button");
     card.type = "button";
@@ -191,7 +337,8 @@
         "、第一志望 " + (student.university || "未設定") +
         "、偏差値 " + (student.hensachi !== "" && student.hensachi != null ? student.hensachi : "未設定") +
         "、マイルストーン " + student.milestones.length + "件" +
-        (nextAction ? "、次の一手 " + nextAction : "")
+        (nextAction ? "、次の一手 " + nextAction : "") +
+        "、状態 " + status
     );
 
     var name = document.createElement("p");
@@ -203,6 +350,12 @@
     university.className = "card-university";
     university.textContent = student.university || "第一志望未設定";
     card.appendChild(university);
+
+    var statusText = document.createElement("p");
+    statusText.className = "card-status";
+    statusText.dataset.complete = missingSteps.length === 0 && !!nextAction ? "true" : "false";
+    statusText.textContent = status;
+    card.appendChild(statusText);
 
     var stat = document.createElement("div");
     stat.className = "card-stat";
@@ -249,6 +402,11 @@
     });
     card.appendChild(steps);
 
+    var openHint = document.createElement("span");
+    openHint.className = "card-open-hint";
+    openHint.textContent = "詳細を見る →";
+    card.appendChild(openHint);
+
     card.addEventListener("click", function () {
       openDetail(student.id);
     });
@@ -267,6 +425,7 @@
     els.inputUniversity.value = student.university || "";
     els.inputHensachi.value = student.hensachi != null ? student.hensachi : "";
     els.inputTargetHensachi.value = student.targetHensachi != null ? student.targetHensachi : "";
+    els.detailSaveStatus.textContent = "自動保存";
 
     renderMilestones(student);
     renderMilestoneTemplates(student);
@@ -289,6 +448,18 @@
     });
     updateHensachiGauge(student);
     renderMotivationMessage(student);
+    renderDetailStatus(student);
+  }
+
+  function renderDetailStatus(student) {
+    var missing = getMissingSteps(student);
+    var isComplete = missing.length === 0;
+    els.detailProgressStatus.dataset.complete = isComplete ? "true" : "false";
+    els.detailProgressStatus.textContent = isComplete
+      ? (hasAnyNextAction(student)
+        ? "地図完成。次の一手を確認できます。"
+        : "地図完成。次の一手を1つ入力してください。")
+      : "未完了: " + missing.join("・");
   }
 
   function replayAnimation(el, className) {
@@ -520,6 +691,7 @@
     if (!milestone) return;
     milestone.nextAction = value;
     saveStudents();
+    renderSteps(student);
   }
 
   function toggleMilestoneDone(studentId, milestoneId, done) {
@@ -533,6 +705,7 @@
     saveStudents();
     lastCompletedMilestoneId = done ? milestoneId : null;
     renderMilestones(student);
+    renderSteps(student);
   }
 
   function updateCurrentStudentField(field, value) {
@@ -583,6 +756,8 @@
     openDetail(student.id);
   });
 
+  els.btnExport.addEventListener("click", exportStudents);
+
   els.btnBack.addEventListener("click", function () {
     state.currentId = null;
     renderList();
@@ -590,6 +765,16 @@
   });
 
   els.btnDeleteStudent.addEventListener("click", deleteCurrentStudent);
+
+  els.studentSearch.addEventListener("input", function () {
+    state.listQuery = els.studentSearch.value;
+    renderList();
+  });
+
+  els.studentFilter.addEventListener("change", function () {
+    state.listFilter = els.studentFilter.value;
+    renderList();
+  });
 
   els.inputName.addEventListener("input", function () {
     updateCurrentStudentField("name", els.inputName.value);

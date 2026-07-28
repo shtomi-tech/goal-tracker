@@ -1,2 +1,5 @@
 .DS_Store
 Thumbs.db
+
+# 生徒の個人情報を含むローカル専用データ。公開リポジトリに入れない。
+static/*.local.js
